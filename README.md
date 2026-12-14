@@ -26,10 +26,12 @@ Procedimiento:
 
 1. Buscar la unidad en [Human Sphere](https://www.human-sphere.com/) (por ejemplo `https://www.human-sphere.com/Asura`) y localizar una foto de la miniatura pintada. Las URLs de las imágenes se obtienen del HTML de la página (`/images/<x>/<xx>/<archivo>`); la «Vyo» `Aleph_-_Asura_-_-N3-_-Vyo-.png` es solo el icono vectorial, no la foto.
 2. Descargar el archivo original (no la versión `thumb/`) con `curl.exe -o origen.jpg <url>`.
-3. Recortar la figura y quitar el fondo: `python scripts/cropMiniature.py origen.jpg public/units/<slug>.png X0 Y0 X1 Y1 --height 272` (requiere `pip install pillow numpy scipy`). El script deja un PNG transparente de 272 px de alto, como `shinobu.png`. Si la foto ya tiene fondo limpio, añadir `--keep-bg`.
-4. Revisar el resultado a mano (restos de brillo azul en la base) y comprobar la tarjeta en `npm run dev`.
+3. Recortar la figura y quitar el fondo: `python scripts/cropMiniature.py origen.jpg public/units/<slug>.png X0 Y0 X1 Y1 --height 272` (requiere `pip install pillow numpy scipy`). El script elimina fondos azules o blancos conectados al borde y conserva la transparencia existente. `--remove-white-islands` elimina también regiones blancas interiores grandes, pero puede afectar a partes blancas de la figura. `--keep-bg` conserva el fondo.
+4. Revisar el resultado a mano, también sobre un fondo de color, y comprobar la tarjeta en `npm run dev`. El resultado es un PNG rasterizado con transparencia, no una imagen vectorial.
 
-Ejemplo real: `asura.png` sale de `Battle-pack-operation-mazebreaker-14.webp` (sección «Current Miniatures» de la página de Asura en Human Sphere, imagen con fondo transparente), recortada con `240 170 840 900`. Si el origen ya tiene transparencia, el script la respeta y no hace falta quitar el fondo. Las fotos antiguas de holotarjeta (`Asura2.jpg`) sirven solo como alternativa. Las imágenes son propiedad de Corvus Belli; se usan con la autorización del propietario del proyecto para uso no comercial y la fuente queda anotada aquí.
+Ejemplo real: `asura.png` procede de [`Battle-pack-operation-mazebreaker-14.webp`](https://www.human-sphere.com/images/c/c5/Battle-pack-operation-mazebreaker-14.webp), en la sección «Current Miniatures» de Human Sphere. El original tiene fondo blanco: recortar con `240 170 840 900 --height 272 --remove-white-islands`. La imagen es de Corvus Belli; verificar las condiciones de reutilización antes de distribuirla.
+
+Para comprobar el tratamiento del fondo: `python -m unittest discover -s scripts -p test_crop_miniature.py`.
 
 ## Catálogo de Nómadas y Aleph
 
