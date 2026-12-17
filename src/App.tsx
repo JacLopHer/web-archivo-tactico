@@ -4,12 +4,12 @@ import catalogData from './data/legacyJsaCatalog.json';
 import { extraFactionsCatalog } from './data/extraCatalogs';
 import factionDirectoryData from './data/factionDirectory.json';
 import weaponProfilesData from './data/weaponProfiles.json';
-import { createWeaponIndex, getProfileWeapons, getRangeModifierLabel, getRangeModifiers } from './domain/weaponProfiles.mjs';
+import { createWeaponIndex, getCompactModeProperties, getProfileWeapons, getRangeModifierLabel, getRangeModifiers, groupCompactWeaponModes } from './domain/weaponProfiles.mjs';
 import { PRINT_LAYOUTS, buildDuplexSheets, getCellSizeMm, isCardOverflowing, paginateEntries } from './domain/printLayout.mjs';
 import type { DuplexFlipEdge, DuplexSlot, PrintLayoutName } from './domain/printLayout.mjs';
 import { assertValidTroopClass, getTroopClassLabel, getTroopClassShortLabel } from './domain/troopClasses.mjs';
 import { parseListImport } from './domain/listImport.mjs';
-import { getCardRules, getUnitCardTags } from './domain/unitCardInfo.mjs';
+import { getCardRules, getUnitCardTags, getVariantNote } from './domain/unitCardInfo.mjs';
 import {
   createInitialProjectStore,
   createProjectsBackup,
@@ -24,7 +24,7 @@ import {
   shouldAutosaveProjects,
   updateProjectCards,
 } from './domain/projects.mjs';
-import type { FactionDirectory, JsaCatalog, TroopProfile, WeaponProfilesCatalog } from './types/catalog';
+import type { FactionDirectory, JsaCatalog, TroopProfile, WeaponProfile, WeaponProfilesCatalog } from './types/catalog';
 import type { TroopClass } from './domain/troopClasses.mjs';
 import type { ImportedProfileLine } from './domain/listImport.mjs';
 import type { ProjectStore } from './domain/projects.mjs';
@@ -92,6 +92,19 @@ const allCatalogProfiles: TroopProfile[] = catalog.units.flatMap((unit) =>
 const catalogProfiles = allCatalogProfiles.filter((profile) => !profile.disabled);
 const weaponIndex = createWeaponIndex([...weaponProfiles.profiles, ...supplementalWeaponProfiles]);
 const rangeBands = ['0', '20', '40', '60', '80', '100', '120', '240'];
+
+function renderWeaponRange(weaponProfile: WeaponProfile) {
+  if (weaponProfile.rangeNote) return <div className="range-note">{weaponProfile.rangeNote}</div>;
+  if (!getRangeModifiers(weaponProfile).length) return <div className="range-blank" aria-label="Sin perfil de alcance" />;
+  return (
+    <div className="range-track" aria-label={`Modificadores de alcance: ${weaponProfile.rangeModifiers}`}>
+      {getRangeModifiers(weaponProfile).map((value, rangeIndex) => {
+        const tone = value === '0' ? 'neutral' : value.startsWith('+') ? 'positive' : value === '-3' ? 'short' : value === '-6' ? 'long' : 'unavailable';
+        return <span className={`range-band ${tone}`} key={`${rangeIndex}-${value}`}>{getRangeModifierLabel(value)}</span>;
+      })}
+    </div>
+  );
+}
 
 const ORDER_ICON_FILES: Record<string, string> = {
   REGULAR: 'regular',
@@ -401,9 +414,10 @@ function App() {
     unresolved: Array<ImportedProfileLine & { id: string }>;
   } | null>(null);
   const [pageBreakMode, setPageBreakMode] = useState<'automatic' | 'group' | 'card'>('automatic');
-  const [printLayout, setPrintLayout] = useState<PrintLayoutName>('duplex');
+  const [printLayout, setPrintLayout] = useState<PrintLayoutName>('compact');
   const [duplexFlipEdge, setDuplexFlipEdge] = useState<DuplexFlipEdge>('long');
   const [duplexOverflow, setDuplexOverflow] = useState<string[]>([]);
+  const [compactOverflow, setCompactOverflow] = useState<string[]>([]);
   const [brokenImages, setBrokenImages] = useState<Set<string>>(() => new Set());
   const markImageBroken = (key: string) => setBrokenImages((current) => (current.has(key) ? current : new Set(current).add(key)));
   const [miniatures, setMiniatures] = useState<Record<string, string>>(loadMiniatures);
@@ -784,9 +798,37 @@ function App() {
     const mmPerPixel = 25.4 / 96;
     const { width: cellWidth, height: cellHeight } = getCellSizeMm(printGrid);
     const cellHeightPx = cellHeight / mmPerPixel;
+    if (printLayout === 'compact') {
+      let active = true;
+      const checkCompactOverflow = () => {
+        if (!active) return;
+        const cards = Array.from(list.querySelectorAll<HTMLElement>('.collection-print-card'));
+        cards.forEach((card) => {
+          card.style.removeProperty('--compact-card-scale');
+          card.style.removeProperty('width');
+          card.style.removeProperty('min-height');
+        });
+        const overflowing = cards
+          .filter((card) => card.scrollWidth > cellWidth / mmPerPixel + 0.5
+            || card.getBoundingClientRect().height > cellHeightPx + 0.5
+            || Array.from(card.querySelectorAll<HTMLElement>('.unit-name-row h2, .unit-type-row, .stat strong, .stat span, .weapon-value, .weapon-name-line, .weapon-mode-name, .weapon-properties, .skills-band p'))
+              .some((element) => element.clientWidth > 0 && element.scrollWidth > element.clientWidth + 1))
+          .map((card) => card.dataset.cardNumber ?? '');
+        setCompactOverflow((current) => current.join('|') === overflowing.join('|') ? current : overflowing);
+      };
+      checkCompactOverflow();
+      list.addEventListener('load', checkCompactOverflow, true);
+      void document.fonts?.ready.then(checkCompactOverflow);
+      return () => {
+        active = false;
+        list.removeEventListener('load', checkCompactOverflow, true);
+      };
+    }
     // Cada ficha se escala por separado hasta caber en su celda (máx. 1), así una ficha larga no reduce las demás.
     // Con zoom la ficha se maqueta más ancha al reducirse, así que se reajusta hasta que quepa.
+    let active = true;
     const fitCards = () => {
+      if (!active) return;
       list.querySelectorAll<HTMLElement>('.collection-print-card').forEach((card) => {
         const applyScale = (scale: number) => {
           card.style.setProperty('--compact-card-scale', String(scale));
@@ -806,7 +848,10 @@ function App() {
     // Las miniaturas y las fuentes cargan después y cambian la altura de las fichas.
     list.addEventListener('load', fitCards, true);
     void document.fonts?.ready.then(fitCards);
-    return () => list.removeEventListener('load', fitCards, true);
+    return () => {
+      active = false;
+      list.removeEventListener('load', fitCards, true);
+    };
   }, [brokenImages, collection, duplexFlipEdge, pageBreakMode, printGrid, printLayout, printPreviewOpen]);
 
   useEffect(() => {
@@ -1525,7 +1570,7 @@ function App() {
               {printLayout === 'duplex'
                 ? `Tarjetas a doble cara: 10 posiciones por hoja A4 vertical (2 × 5, celdas de 99 × 57 mm). Cada hoja genera una página de anversos seguida de su página de reversos; imprímelas a doble cara con volteo por borde ${duplexFlipEdge === 'long' ? 'largo' : 'corto'}. Las tarjetas no se reducen: si un anverso o reverso no cabe, se avisa y la impresión queda bloqueada.`
                 : printLayout === 'compact'
-                ? 'Formato compacto: la ficha completa reducida en dos columnas por cinco filas, 10 por hoja A4 vertical. Cada grupo empieza en hoja nueva y los grupos de más de 10 se reparten.'
+                ? 'Formato compacto a una cara: ficha y perfiles de armas en dos columnas por cinco filas, 10 por hoja A4 vertical (99 × 57 mm). Si una ficha no cabe, se avisa y se bloquea la impresión. Cada grupo empieza en hoja nueva.'
                 : 'Formato detallado: 3 fichas por hoja A4 vertical, cada una en un tercio exacto de la página. Si una ficha ocupa menos, el resto del tercio queda vacío dentro de su marco; si ocupa más, se reduce. Cada grupo empieza en hoja nueva.'}
               {' '}El ajuste final puede variar ligeramente según el navegador y la impresora.
             </p>
@@ -1576,7 +1621,7 @@ function App() {
               className="action-button primary print-button"
               type="button"
               onClick={() => printPreviewOpen ? window.print() : setPrintPreviewOpen(true)}
-              disabled={!collection.length || (printPreviewOpen && printLayout === 'duplex' && duplexOverflow.length > 0)}
+              disabled={!collection.length || (printPreviewOpen && ((printLayout === 'duplex' && duplexOverflow.length > 0) || (printLayout === 'compact' && compactOverflow.length > 0)))}
             >
               {printPreviewOpen ? 'Imprimir / Guardar PDF' : 'Vista previa'}
             </button>
@@ -1595,6 +1640,11 @@ function App() {
               Impresión bloqueada: {duplexOverflow.length} {duplexOverflow.length === 1 ? 'cara no cabe' : 'caras no caben'} sin reducir el texto
               ({duplexOverflow.map((key) => key.replace(/^(\d+)-(front|back)-(\d+)$/, (_m, sheet, face, slot) => `hoja ${sheet} ${face === 'front' ? 'anverso' : 'reverso'} casilla ${slot}`)).join('; ')}).
               Quita armas o divide la unidad y vuelve a comprobar.
+            </p>
+          )}
+          {printPreviewOpen && printLayout === 'compact' && compactOverflow.length > 0 && (
+            <p className="duplex-warning" role="alert">
+              Impresión bloqueada: {compactOverflow.length === 1 ? 'la ficha' : 'las fichas'} {compactOverflow.join(', ')} no {compactOverflow.length === 1 ? 'cabe' : 'caben'} en una cara sin recortes. Usa el formato detallado.
             </p>
           )}
           {printPreviewOpen && printLayout === 'duplex' && miniatureError && (
@@ -1620,6 +1670,10 @@ function App() {
                   <ol className="print-preview-page-entries">
               {page.map(({ item, index, profile, startsGroup }) => {
                 const profileWeapons = getProfileWeapons(profile, weaponIndex);
+                const displayedWeapons = printLayout === 'compact'
+                  ? groupCompactWeaponModes(profileWeapons)
+                  : profileWeapons.map((weapon) => ({ kind: 'single' as const, weapon }));
+                const variantNote = printLayout === 'compact' ? getVariantNote(profile) : '';
                 return (
                   <li
                     className={`collection-entry${startsGroup ? ' starts-group' : ''}${index > 0 ? ' starts-card' : ''}`}
@@ -1660,7 +1714,7 @@ function App() {
                         }}>×</button>
                       </div>
                     </div>
-                    <article className="collection-print-card datacard">
+                    <article className="collection-print-card datacard" data-card-number={index + 1}>
                       <div className="collection-print-meta">
                         {item.groupName ? `${item.groupName} · ` : ''}FICHA {index + 1}
                       </div>
@@ -1692,6 +1746,9 @@ function App() {
                               alt=""
                               onError={() => markImageBroken(unitIconKey(profile.unitId, profile.unitName, selectedSectorial))}
                             />
+                          )}
+                          {printLayout === 'compact' && (miniatures[profile.unitId] || !brokenImages.has(`m:${unitSlug(profile.unitName)}`)) && (
+                            <img className="compact-miniature" src={miniatures[profile.unitId] ?? `${import.meta.env.BASE_URL}units/${unitSlug(profile.unitName)}.png`} alt="" onError={miniatures[profile.unitId] ? undefined : () => markImageBroken(`m:${unitSlug(profile.unitName)}`)} />
                           )}
                         </div>
                         <div className="unit-heading">
@@ -1726,7 +1783,7 @@ function App() {
                       </div>
                       <div className="skills-band">
                         <div className="skills-band-title">{profile.factionId === 'jsa' ? 'HABILIDADES ESP.' : 'HABILIDADES / EQUIPO'}</div>
-                        <p>{profile.skillsAndEquipment || 'No registrado en la fuente heredada.'}</p>
+                        <p>{variantNote && <>Perfil: {variantNote} · </>}{profile.skillsAndEquipment || 'No registrado en la fuente heredada.'}</p>
                       </div>
                       <div className="card-lower">
                         <section className="weapon-section" aria-label={`Perfiles de armamento de ${profile.unitName}: ${profile.variantName}`}>
@@ -1751,37 +1808,64 @@ function App() {
                                   <span>TS</span>
                                   <span>Nº</span>
                                 </div>
-                                {profileWeapons.map(({ name, category, profile: weaponProfile, modifier, equipment }, weaponPosition) => (
+                                {displayedWeapons.map((group, weaponPosition) => {
+                                  if (group.kind === 'modes') {
+                                    const sharedProfile = group.modes[0].weapon.profile;
+                                    const modeProperties = getCompactModeProperties(group.modes);
+                                    return (
+                                      <div className="weapon-entry" key={`${group.name}-${weaponPosition}`}>
+                                        <div className="weapon-main-row weapon-multi-row">
+                                          <div className="weapon-multi-shared" style={{ gridRow: `1 / span ${group.modes.length}` }}>
+                                            <div className="weapon-name-line">
+                                              <strong className="weapon-name">{group.name}</strong>
+                                              <span className="weapon-category">{group.category}</span>
+                                              {group.modifier && !group.name.includes(group.modifier) && <span className="weapon-modifier">({group.modifier})</span>}
+                                            </div>
+                                            {renderWeaponRange(sharedProfile)}
+                                          </div>
+                                          {group.modes.map(({ label, weapon }, modeIndex) => (
+                                            <div className="weapon-mode-row" style={{ gridRow: modeIndex + 1 }} key={`${label}-${modeIndex}`}>
+                                              <strong className="weapon-mode-name">{label}</strong>
+                                              <span className="weapon-value">{weapon.profile.damage}</span>
+                                              <span className="weapon-value">{weapon.profile.burst}</span>
+                                              <span className="weapon-value">{weapon.profile.ammunition}</span>
+                                              <span className="weapon-value">{weapon.profile.saveAttribute}</span>
+                                              <span className="weapon-value">{weapon.profile.saves}</span>
+                                            </div>
+                                          ))}
+                                          {(modeProperties || sharedProfile.verificationStatus === 'incomplete') && (
+                                            <div className="weapon-multi-details">
+                                              {modeProperties && <span className="weapon-properties">{modeProperties}</span>}
+                                              {sharedProfile.verificationStatus === 'incomplete' && <span className="weapon-properties">Dato pendiente: {sharedProfile.verificationNote ?? 'información incompleta en Infinity Army.'}</span>}
+                                            </div>
+                                          )}
+                                        </div>
+                                      </div>
+                                    );
+                                  }
+                                  const { name, category, profile: weaponProfile, modifier, equipment } = group.weapon;
+                                  return (
                                   <div className="weapon-entry" key={`${name}-${weaponPosition}`}>
                                     {weaponProfile ? (
-                                      <div className="weapon-main-row">
+                                      <div className={`weapon-main-row${!weaponProfile.rangeNote && !getRangeModifiers(weaponProfile).length ? ' weapon-no-range' : ''}`}>
                                         <div className="weapon-name-cell">
                                           <div className="weapon-name-line">
                                             <strong className="weapon-name">{name}</strong>
                                             <span className="weapon-category">{category}</span>
                                             {modifier && !name.includes(modifier) && <span className="weapon-modifier">({modifier})</span>}
                                           </div>
-                                          {weaponProfile.properties && (
-                                            <span className="weapon-properties">{weaponProfile.properties}</span>
-                                          )}
-                                          {weaponProfile.verificationStatus === 'incomplete' && (
-                                            <span className="weapon-properties">
-                                              Dato pendiente: {weaponProfile.verificationNote ?? 'información incompleta en Infinity Army.'}
-                                            </span>
-                                          )}
-                                        </div>
-                                        {weaponProfile.rangeNote ? (
-                                          <div className="range-note">{weaponProfile.rangeNote}</div>
-                                        ) : getRangeModifiers(weaponProfile).length ? (
-                                          <div className="range-track" aria-label={`Modificadores de alcance: ${weaponProfile.rangeModifiers}`}>
-                                            {getRangeModifiers(weaponProfile).map((value, rangeIndex) => {
-                                              const tone = value === '0' ? 'neutral' : value.startsWith('+') ? 'positive' : value === '-3' ? 'short' : value === '-6' ? 'long' : 'unavailable';
-                                              return <span className={`range-band ${tone}`} key={`${rangeIndex}-${value}`}>{getRangeModifierLabel(value)}</span>;
-                                            })}
+                                          <div className="weapon-details">
+                                            {weaponProfile.properties && (
+                                              <span className="weapon-properties">{weaponProfile.properties}</span>
+                                            )}
+                                            {weaponProfile.verificationStatus === 'incomplete' && (
+                                              <span className="weapon-properties">
+                                                Dato pendiente: {weaponProfile.verificationNote ?? 'información incompleta en Infinity Army.'}
+                                              </span>
+                                            )}
                                           </div>
-                                        ) : (
-                                          <div className="range-blank" aria-label="Sin perfil de alcance" />
-                                        )}
+                                        </div>
+                                        {renderWeaponRange(weaponProfile)}
                                         <span className="weapon-value">{weaponProfile.damage}</span>
                                         <span className="weapon-value">{weaponProfile.burst}</span>
                                         <span className="weapon-value">{weaponProfile.ammunition}</span>
@@ -1800,7 +1884,8 @@ function App() {
                                       </div>
                                     )}
                                   </div>
-                                ))}
+                                  );
+                                })}
                               </div>
                             </div>
                           ) : (

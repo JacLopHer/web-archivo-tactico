@@ -107,6 +107,21 @@ test('las fichas imprimibles incluyen perfiles detallados de armas', () => {
   assert.doesNotMatch(app, /className="detail-panel"/);
 });
 
+test('en formato compacto las armas sin alcances ni nota usan ese hueco para sus propiedades', () => {
+  assert.match(app, /!weaponProfile\.rangeNote && !getRangeModifiers\(weaponProfile\)\.length \? ' weapon-no-range'/);
+  assert.match(app, /className="weapon-details"[\s\S]*weaponProfile\.properties[\s\S]*weaponProfile\.verificationStatus === 'incomplete'/);
+  assert.match(styles, /\.print-layout-compact \.collection-print-card \.weapon-no-range \.weapon-details\s*\{[^}]*grid-column:\s*2;[^}]*grid-row:\s*1/);
+  assert.match(styles, /\.print-layout-compact \.collection-print-card \.weapon-no-range > \.range-blank\s*\{[^}]*display:\s*none/);
+});
+
+test('la cabecera compacta mantiene altura uniforme y solo muestra el nombre de unidad', () => {
+  assert.match(app, /<h2>\{profile\.unitName\}<\/h2>/);
+  assert.match(app, /printLayout === 'compact' \? getVariantNote\(profile\) : ''/);
+  assert.match(styles, /\.print-layout-compact \.collection-print-card \.unit-heading\s*\{[^}]*height:\s*4mm/);
+  assert.match(styles, /\.print-layout-compact \.collection-print-card \.unit-type-row\s*\{[^}]*flex-wrap:\s*nowrap/);
+  assert.match(app, /'\.unit-name-row h2, \.unit-type-row,/);
+});
+
 test('las unidades JSA muestran insignias SVG oficiales donde hay un recurso disponible', () => {
   assert.match(app, /'KEISOTSU': 'keisotsu'/);
   assert.match(app, /'SENKU': 'senku-troops'/);
@@ -162,19 +177,24 @@ test('la vista previa muestra las fichas compactas con las opciones elegidas ant
 test('permite imprimir la misma datacard completa en cuadrícula A4: 10 compactas o 3 detalladas por hoja', () => {
   assert.match(app, /Formato de impresión/);
   assert.ok(app.indexOf('Formato de impresión') < app.indexOf('Saltos de página'));
-  assert.match(app, /useState<PrintLayoutName>\('duplex'\)/);
+  assert.match(app, /useState<PrintLayoutName>\('compact'\)/);
   assert.match(app, /value="compact">Compacto · 10 por hoja/);
   assert.match(app, /value="detailed">Detallado · 3 por hoja/);
   assert.ok(app.indexOf('value="compact"') < app.indexOf('value="detailed"'));
   assert.match(app, /size: A4 portrait; margin: \$\{printGrid\.marginMm\}mm/);
   assert.match(app, /className=\{`app-shell print-layout-\$\{printLayout\}/);
-  assert.match(app, /la ficha completa reducida en dos columnas por cinco filas, 10 por hoja A4 vertical/);
-  assert.equal((app.match(/<article className="collection-print-card datacard">/g) ?? []).length, 1);
+  assert.match(app, /ficha y perfiles de armas en dos columnas por cinco filas, 10 por hoja A4 vertical/);
+  assert.equal((app.match(/<article className="collection-print-card datacard"/g) ?? []).length, 1);
   assert.doesNotMatch(app, /compact-print-card/);
   assert.match(app, /paginateEntries\(collectionEntries, printGrid\.cols \* printGrid\.rows, pageBreakMode\)/);
   assert.match(app, /card\.style\.setProperty\('--compact-card-scale', String\(scale\)\)/);
   assert.match(app, /card\.style\.minHeight = `\$\{cellHeightPx \/ scale\}px`/);
   assert.match(styles, /zoom:\s*var\(--compact-card-scale,\s*1\)/);
+  assert.match(app, /printLayout === 'compact' && compactOverflow\.length > 0/);
+  assert.match(app, /card\.style\.removeProperty\('--compact-card-scale'\)/);
+  assert.match(app, /card\.style\.removeProperty\('width'\)/);
+  assert.match(app, /card\.style\.removeProperty\('min-height'\)/);
+  assert.match(styles, /\.app-shell\.print-layout-compact\.print-preview-open \.collection-print-card\s*\{[^}]*width:\s*99mm;[^}]*min-height:\s*57mm/);
   assert.match(styles, /grid-template-columns:\s*repeat\(var\(--print-cols,\s*2\),\s*minmax\(0,\s*1fr\)\);\s*grid-template-rows:\s*repeat\(var\(--print-rows,\s*5\),\s*minmax\(0,\s*1fr\)\)/);
   assert.match(styles, /\.app-shell\.print-preview-open \.print-preview-page\s*\{[^}]*width:\s*210mm;\s*height:\s*297mm/s);
   assert.match(styles, /\.app-shell\.print-preview-open \.print-preview-page\s*\{[^}]*height:\s*calc\(297mm - 2 \* var\(--print-margin,\s*6mm\)\)/);

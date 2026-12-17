@@ -42,3 +42,18 @@ export function getCardRules(profile) {
   const characteristics = (profile.characteristics ?? []).filter((value) => !STATUS_CHARACTERISTICS.has(normalize(value)));
   return [...(profile.sharedSpecialRules ?? []), ...(profile.additionalSpecialRules ?? []), ...characteristics].join(', ');
 }
+
+export function getVariantNote(profile) {
+  const variant = profile.variantName.trim();
+  const generatedLabel = [profile.rangedEquipment, profile.additionalSpecialRules.join(', ')].filter(Boolean).join(' · ');
+  const represented = [
+    profile.unitName,
+    generatedLabel,
+    profile.rangedEquipment,
+    profile.meleeEquipment,
+    ...profile.sharedSpecialRules,
+    ...profile.additionalSpecialRules,
+    ...(profile.characteristics ?? []),
+  ];
+  return !variant || represented.some((value) => normalize(value) === normalize(variant)) ? '' : variant;
+}

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { getCardRules, getUnitCardTags, parseOrders } from '../src/domain/unitCardInfo.mjs';
+import { getCardRules, getUnitCardTags, getVariantNote, parseOrders } from '../src/domain/unitCardInfo.mjs';
 
 const catalog = JSON.parse(readFileSync(new URL('../src/data/nomadsAlephCatalog.json', import.meta.url), 'utf8'));
 
@@ -29,6 +29,17 @@ test('el texto de reglas omite las características que ya son etiquetas', () =>
     }),
     'Coraje, Teniente, Petaca 2.0',
   );
+});
+
+test('la nota de variante conserva datos no representados sin repetir unidad, armamento o reglas', () => {
+  const profile = {
+    unitName: 'NETROD', variantName: 'NETROD', rangedEquipment: '', meleeEquipment: '',
+    sharedSpecialRules: [], additionalSpecialRules: [],
+  };
+  assert.equal(getVariantNote(profile), '');
+  assert.equal(getVariantNote({ ...profile, variantName: 'Pulso Flash · Visor 360º', rangedEquipment: 'Pulso Flash', additionalSpecialRules: ['Visor 360º'] }), '');
+  assert.equal(getVariantNote({ ...profile, unitName: 'WARCOR', variantName: 'Visor 360º', sharedSpecialRules: ['Reportero'] }), 'Visor 360º');
+  assert.equal(getVariantNote({ ...profile, variantName: 'Visor 360º', additionalSpecialRules: ['Visor 360º'] }), '');
 });
 
 test('el catálogo aporta órdenes de teniente y Sentido Táctico por perfil', () => {
